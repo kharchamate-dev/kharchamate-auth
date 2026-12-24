@@ -1,0 +1,96 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>KharchaMate - Email Verification</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: #f4f7f3;
+      font-family: Arial, sans-serif;
+      color: #1d2924;
+    }
+    .card {
+      background: white;
+      padding: 32px 24px;
+      border-radius: 18px;
+      width: min(420px, calc(100% - 48px));
+      text-align: center;
+      box-shadow: 0 8px 30px #00000012;
+    }
+    h2 { color: #126b50; }
+    #message { line-height: 1.6; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h2>KharchaMate</h2>
+    <p id="message">Verifying your email. Please wait...</p>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script>
+    (async function () {
+      const message = document.getElementById("message");
+
+      try {
+        const SUPABASE_URL =
+          "https://soykjtkltcbmjeuaeigr.supabase.co";
+
+        const SUPABASE_PUBLISHABLE_KEY =
+          "sb_publishable_ON2gnU9eFfWuG3DOkz-Ffg_OY8VdTYh";
+
+        if (SUPABASE_PUBLISHABLE_KEY.includes("YOUR_")) {
+          throw new Error("Supabase Publishable Key is not configured.");
+        }
+
+        const supabase = window.supabase.createClient(
+          SUPABASE_URL,
+          SUPABASE_PUBLISHABLE_KEY,
+          {
+            auth: {
+              persistSession: false,
+              autoRefreshToken: false,
+              detectSessionInUrl: false
+            }
+          }
+        );
+
+        const params = new URLSearchParams(window.location.search);
+        const tokenHash = params.get("token_hash");
+        const type = params.get("type");
+
+        if (!tokenHash || type !== "email") {
+          throw new Error(
+            "Verification link is incomplete or invalid. Please request a new email."
+          );
+        }
+
+        const { error } = await supabase.auth.verifyOtp({
+          token_hash: tokenHash,
+          type: "email"
+        });
+
+        if (error) throw error;
+
+        window.history.replaceState({}, document.title, window.location.pathname);
+
+        message.innerHTML =
+          "Your email has been verified successfully!<br><br>" +
+          "You can now open KharchaMate on your mobile and log in " +
+          "using your email and password.";
+      } catch (error) {
+        console.error(error);
+        message.textContent =
+          "Email verification failed: " + error.message +
+          ". Please request a fresh verification email.";
+      }
+    })();
+  </script>
+</body>
+</html>
