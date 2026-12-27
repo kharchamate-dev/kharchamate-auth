@@ -47,16 +47,24 @@
 
       try {
         const params = new URLSearchParams(window.location.search);
+        const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
         const code = params.get('code');
         const tokenHash = params.get('token_hash');
-        // `flow` can be supplied by the app's redirect URL for recovery links.
-        // Supabase PKCE redirects commonly arrive with `?code=...`, while
-        // older/other email templates may use `token_hash` and `type`.
-        let type = params.get('type') || params.get('flow') || 'email';
+        const accessToken = hashParams.get('access_token');
+        const refreshToken = hashParams.get('refresh_token');
+        // Implicit-flow email links carry their session in the URL fragment.
+        // Unlike PKCE, this does not require a verifier stored on the signup device.
+        let type = hashParams.get('type') || params.get('type') || params.get('flow') || 'email';
         let data;
         let error;
 
-        if (code) {
+        if (accessToken && refreshToken) {
+          ({ data, error } = await supabase.auth.setSession({
+            access_token: accessToken,
+            refresh_token: refreshToken
+          }));
+        } else if (code) {
+          // Backward compatibility for links generated before the flow change.
           ({ data, error } = await supabase.auth.exchangeCodeForSession(code));
         } else if (tokenHash && (type === 'email' || type === 'recovery')) {
           ({ data, error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type }));
