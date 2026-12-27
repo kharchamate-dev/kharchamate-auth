@@ -47,13 +47,22 @@
 
       try {
         const params = new URLSearchParams(window.location.search);
+        const code = params.get('code');
         const tokenHash = params.get('token_hash');
-        const type = params.get('type');
-        if (!tokenHash || (type !== 'email' && type !== 'recovery')) {
+        // `flow` can be supplied by the app's redirect URL for recovery links.
+        // Supabase PKCE redirects commonly arrive with `?code=...`, while
+        // older/other email templates may use `token_hash` and `type`.
+        let type = params.get('type') || params.get('flow') || 'email';
+        let data;
+        let error;
+
+        if (code) {
+          ({ data, error } = await supabase.auth.exchangeCodeForSession(code));
+        } else if (tokenHash && (type === 'email' || type === 'recovery')) {
+          ({ data, error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type }));
+        } else {
           throw new Error('This link is incomplete, expired, or invalid. Please request a fresh email.');
         }
-
-        const { data, error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type });
         if (error) throw error;
         window.history.replaceState({}, document.title, window.location.pathname);
 
