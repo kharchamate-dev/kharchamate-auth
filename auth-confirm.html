@@ -57,24 +57,41 @@
         if (error) throw error;
         window.history.replaceState({}, document.title, window.location.pathname);
 
+        // The same HTTPS email link works on Android and desktop.
+        // On Android, pass the verified Supabase session to the installed app.
+        // On a laptop, leave the user on this page with the appropriate web flow.
+        const session = data.session || (await supabase.auth.getSession()).data.session;
+        const isAndroid = /Android/i.test(navigator.userAgent);
+
         if (type === 'email') {
-          message.textContent = 'Your email has been verified successfully! You can now open KharchaMate on your mobile and log in using your email and password.';
+          if (isAndroid && session) {
+            message.textContent = 'Email verified. Opening KharchaMate...';
+            const appUrl = 'com.example.kharchamate://login-callback#' + new URLSearchParams({
+              access_token: session.access_token,
+              refresh_token: session.refresh_token,
+              token_type: 'bearer',
+              type: 'signup'
+            }).toString();
+            window.location.replace(appUrl);
+            return;
+          }
+
+          message.textContent = 'Your email has been verified successfully! You can now open KharchaMate and sign in using your email and password.';
           return;
         }
 
-        // Android: hand the verified recovery session to the installed app.
-        // Desktop/laptop: keep the session in this browser and show the password form.
-        const session = data.session || (await supabase.auth.getSession()).data.session;
-        if (!session) throw new Error('Recovery session could not be created. Please request a new reset link.');
-        const isAndroid = /Android/i.test(navigator.userAgent);
+        if (!session) {
+          throw new Error('Recovery session could not be created. Please request a new reset link.');
+        }
+
         if (isAndroid) {
+          message.textContent = 'Opening KharchaMate to set your new password...';
           const appUrl = 'com.example.kharchamate://login-callback#' + new URLSearchParams({
             access_token: session.access_token,
             refresh_token: session.refresh_token,
             token_type: 'bearer',
             type: 'recovery'
           }).toString();
-          message.textContent = 'Opening KharchaMate to set your new password...';
           window.location.replace(appUrl);
           return;
         }
