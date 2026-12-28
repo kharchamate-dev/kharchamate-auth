@@ -75,8 +75,8 @@
         window.history.replaceState({}, document.title, window.location.pathname);
 
         // The same HTTPS email link works on Android and desktop.
-        // On Android, pass the verified Supabase session to the installed app.
-        // On a laptop, leave the user on this page with the appropriate web flow.
+        // Signup verification hands the session to the installed Android app;
+        // on a laptop, show a success message and let the user sign in.
         const session = data.session || (await supabase.auth.getSession()).data.session;
         const isAndroid = /Android/i.test(navigator.userAgent);
 
@@ -101,10 +101,8 @@
           throw new Error('Recovery session could not be created. Please request a new reset link.');
         }
 
-        // Recovery is completed in this browser on BOTH Android and desktop.
-        // The current Flutter source does not register a recovery deep-link
-        // listener, so forwarding this session to a custom app scheme can leave
-        // Android users without a password form.
+        // Recovery is completed in this browser on both Android and desktop.
+        // This avoids depending on an app deep-link listener for the reset form.
         message.textContent = 'Your reset link is verified. Enter and save your new password below.';
         form.style.display = 'block';
       } catch (error) {
