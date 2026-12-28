@@ -27,9 +27,9 @@
     <p id="message">Please wait while we verify your link...</p>
     <form id="resetForm">
       <label for="password">New password</label>
-      <input id="password" type="password" minlength="6" autocomplete="new-password" required>
+      <input id="password" type="password" minlength="8" autocomplete="new-password" required>
       <label for="confirmPassword">Confirm new password</label>
-      <input id="confirmPassword" type="password" minlength="6" autocomplete="new-password" required>
+      <input id="confirmPassword" type="password" minlength="8" autocomplete="new-password" required>
       <button id="saveButton" type="submit">Save new password</button>
     </form>
   </main>
@@ -101,30 +101,26 @@
           throw new Error('Recovery session could not be created. Please request a new reset link.');
         }
 
-        if (isAndroid) {
-          message.textContent = 'Opening KharchaMate to set your new password...';
-          const appUrl = 'com.example.kharchamate://login-callback#' + new URLSearchParams({
-            access_token: session.access_token,
-            refresh_token: session.refresh_token,
-            token_type: 'bearer',
-            type: 'recovery'
-          }).toString();
-          window.location.replace(appUrl);
-          return;
-        }
-
+        // Recovery is completed in this browser on BOTH Android and desktop.
+        // The current Flutter source does not register a recovery deep-link
+        // listener, so forwarding this session to a custom app scheme can leave
+        // Android users without a password form.
         message.textContent = 'Your reset link is verified. Enter and save your new password below.';
         form.style.display = 'block';
       } catch (error) {
         console.error(error);
-        message.textContent = 'Could not verify this link: ' + (error.message || 'Unknown error') + ' Please request a fresh reset email.';
+        const detail = (error.message || 'Unknown error');
+        const expired = /expired|invalid|used|otp/i.test(detail);
+        message.textContent = expired
+          ? 'This email link has already been used or has expired. For security, reset links work only once. Please request a NEW password reset email from KharchaMate.'
+          : 'Could not verify this link: ' + detail + ' Please request a fresh reset email.';
       }
 
       form.addEventListener('submit', async function (event) {
         event.preventDefault();
         const password = document.getElementById('password').value;
         const confirm = document.getElementById('confirmPassword').value;
-        if (password.length < 6) { message.textContent = 'Password must be at least 6 characters.'; return; }
+        if (password.length < 8) { message.textContent = 'Password must be at least 8 characters.'; return; }
         if (password !== confirm) { message.textContent = 'The passwords do not match.'; return; }
         saveButton.disabled = true;
         saveButton.textContent = 'Saving...';
