@@ -52,9 +52,10 @@
         const tokenHash = params.get('token_hash');
         const accessToken = hashParams.get('access_token');
         const refreshToken = hashParams.get('refresh_token');
-        // Implicit-flow email links carry their session in the URL fragment.
-        // Unlike PKCE, this does not require a verifier stored on the signup device.
-        let type = hashParams.get('type') || params.get('type') || params.get('flow') || 'email';
+        // Supabase signup links normally carry type=signup; recovery links
+        // carry type=recovery. Keep the legacy "email" value as signup only.
+        // Do not treat every successfully verified link as a password reset.
+        const type = (hashParams.get('type') || params.get('type') || params.get('flow') || (code ? 'email' : '')).toLowerCase();
         let data;
         let error;
 
@@ -64,23 +65,24 @@
             refresh_token: refreshToken
           }));
         } else if (code) {
-          // Backward compatibility for links generated before the flow change.
+          // PKCE callback support for links created with an older app build.
           ({ data, error } = await supabase.auth.exchangeCodeForSession(code));
-        } else if (tokenHash && (type === 'email' || type === 'recovery')) {
+        } else if (tokenHash && (type === 'signup' || type === 'recovery' || type === 'email')) {
           ({ data, error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type }));
         } else {
           throw new Error('This link is incomplete, expired, or invalid. Please request a fresh email.');
         }
         if (error) throw error;
+
+        // Remove credentials from the visible address bar after exchanging them.
         window.history.replaceState({}, document.title, window.location.pathname);
 
-        // The same HTTPS email link works on Android and desktop.
-        // Signup verification hands the session to the installed Android app;
-        // on a laptop, show a success message and let the user sign in.
         const session = data.session || (await supabase.auth.getSession()).data.session;
+        const isSignup = type === 'signup' || type === 'email';
+        const isRecovery = type === 'recovery';
         const isAndroid = /Android/i.test(navigator.userAgent);
 
-        if (type === 'email') {
+        if (isSignup) {
           if (isAndroid && session) {
             message.textContent = 'Email verified. Opening KharchaMate...';
             const appUrl = 'com.example.kharchamate://login-callback#' + new URLSearchParams({
@@ -93,24 +95,27 @@
             return;
           }
 
-          message.textContent = 'Your email has been verified successfully! You can now open KharchaMate and sign in using your email and password.';
+          message.textContent = 'Your email has been verified successfully! This was an account-confirmation link, not a password-reset link. You can now open KharchaMate and sign in.';
           return;
         }
 
+        if (!isRecovery) {
+          throw new Error('This is not a password-recovery link. Please use the correct KharchaMate email link.');
+        }
         if (!session) {
           throw new Error('Recovery session could not be created. Please request a new reset link.');
         }
 
-        // Recovery is completed in this browser on both Android and desktop.
-        // This avoids depending on an app deep-link listener for the reset form.
-        message.textContent = 'Your reset link is verified. Enter and save your new password below.';
+        // Recovery stays in this browser on both Android and desktop.
+        // The user can set a new password without relying on app deep links.
+        message.textContent = 'Your password-reset link is verified. Enter and save your new password below.';
         form.style.display = 'block';
       } catch (error) {
         console.error(error);
         const detail = (error.message || 'Unknown error');
         const expired = /expired|invalid|used|otp/i.test(detail);
         message.textContent = expired
-          ? 'This email link has already been used or has expired. For security, reset links work only once. Please request a NEW password reset email from KharchaMate.'
+          ? 'This link has already been used or has expired. For security, each reset link works only once. Open KharchaMate, choose Forgot Password, and request a NEW reset email.'
           : 'Could not verify this link: ' + detail + ' Please request a fresh reset email.';
       }
 
