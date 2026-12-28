@@ -39,11 +39,55 @@
       const message = document.getElementById('message');
       const form = document.getElementById('resetForm');
       const saveButton = document.getElementById('saveButton');
+      // Supabase's default Email OTP / recovery-link lifetime is 1 hour.
+      // Keep the already-verified recovery session resumable in this browser
+      // for that same window. The email token itself remains one-time-use.
+      const RECOVERY_RESUME_WINDOW_MS = 60 * 60 * 1000;
+      const RECOVERY_MARKER_KEY = 'kharchamate_recovery_resume_v1';
       const supabase = window.supabase.createClient(
         'https://soykjtkltcbmjeuaeigr.supabase.co',
         'sb_publishable_ON2gnU9eFfWuG3DOkz-Ffg_OY8VdTYh',
         { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } }
       );
+
+      function showRecoveryForm() {
+        message.textContent = 'Your password-reset link is verified. Enter and save your new password below.';
+        form.style.display = 'block';
+      }
+
+      async function restoreVerifiedRecoverySession() {
+        try {
+          const rawMarker = localStorage.getItem(RECOVERY_MARKER_KEY);
+          if (!rawMarker) return false;
+
+          const marker = JSON.parse(rawMarker);
+          if (!marker || marker.expiresAt <= Date.now()) {
+            localStorage.removeItem(RECOVERY_MARKER_KEY);
+            return false;
+          }
+
+          // Only resume a session that this page previously verified as recovery.
+          const { data: sessionData, error: sessionError } =
+            await supabase.auth.getSession();
+          if (sessionError || !sessionData.session) {
+            localStorage.removeItem(RECOVERY_MARKER_KEY);
+            return false;
+          }
+
+          // Confirm the stored session with Supabase before showing the form.
+          const { data: userData, error: userError } = await supabase.auth.getUser();
+          if (userError || !userData.user) {
+            localStorage.removeItem(RECOVERY_MARKER_KEY);
+            return false;
+          }
+
+          showRecoveryForm();
+          return true;
+        } catch (restoreError) {
+          console.warn('Could not restore password recovery session:', restoreError);
+          return false;
+        }
+      }
 
       try {
         const params = new URLSearchParams(window.location.search);
@@ -56,6 +100,17 @@
         // carry type=recovery. Keep the legacy "email" value as signup only.
         // Do not treat every successfully verified link as a password reset.
         const type = (hashParams.get('type') || params.get('type') || params.get('flow') || (code ? 'email' : '')).toLowerCase();
+        const callbackError = hashParams.get('error_code') || params.get('error_code') ||
+          hashParams.get('error') || params.get('error');
+
+        // Reopening the original email URL consumes an already-used OTP and
+        // Supabase reports otp_expired. If this same browser still has the
+        // previously verified recovery session, resume that form instead.
+        if (callbackError && await restoreVerifiedRecoverySession()) {
+          window.history.replaceState({}, document.title, window.location.pathname);
+          return;
+        }
+
         let data;
         let error;
 
@@ -70,6 +125,13 @@
         } else if (tokenHash && (type === 'signup' || type === 'recovery' || type === 'email')) {
           ({ data, error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type }));
         } else {
+          // Opening the callback page directly is not itself an expired link.
+          // A previously verified recovery can still be resumed in this browser.
+          if (await restoreVerifiedRecoverySession()) return;
+          if (!callbackError && !accessToken && !refreshToken && !code && !tokenHash) {
+            message.textContent = 'To reset your password, open the latest password-reset link sent to your email. If it has expired, request a new link from KharchaMate.';
+            return;
+          }
           throw new Error('This link is incomplete, expired, or invalid. Please request a fresh email.');
         }
         if (error) throw error;
@@ -108,14 +170,21 @@
 
         // Recovery stays in this browser on both Android and desktop.
         // The user can set a new password without relying on app deep links.
-        message.textContent = 'Your password-reset link is verified. Enter and save your new password below.';
-        form.style.display = 'block';
+        localStorage.setItem(RECOVERY_MARKER_KEY, JSON.stringify({
+          verifiedAt: Date.now(),
+          expiresAt: Date.now() + RECOVERY_RESUME_WINDOW_MS
+        }));
+        showRecoveryForm();
       } catch (error) {
         console.error(error);
+        if (await restoreVerifiedRecoverySession()) {
+          window.history.replaceState({}, document.title, window.location.pathname);
+          return;
+        }
         const detail = (error.message || 'Unknown error');
         const expired = /expired|invalid|used|otp/i.test(detail);
         message.textContent = expired
-          ? 'This link has already been used or has expired. For security, each reset link works only once. Open KharchaMate, choose Forgot Password, and request a NEW reset email.'
+          ? 'This reset link has expired or has already been used, and no active recovery session is available in this browser. Please request a NEW reset email from KharchaMate.'
           : 'Could not verify this link: ' + detail + ' Please request a fresh reset email.';
       }
 
@@ -131,8 +200,12 @@
           const { error } = await supabase.auth.updateUser({ password });
           if (error) throw error;
           form.style.display = 'none';
+          localStorage.removeItem(RECOVERY_MARKER_KEY);
           message.textContent = 'Your password has been updated successfully. You can now log in to KharchaMate with your new password.';
-          await supabase.auth.signOut();
+          // Sign out the temporary recovery session after a successful update.
+          try { await supabase.auth.signOut(); } catch (signOutError) {
+            console.warn('Recovery session sign-out failed:', signOutError);
+          }
         } catch (error) {
           message.textContent = 'Password update failed: ' + (error.message || 'Please try again.');
           saveButton.disabled = false;
